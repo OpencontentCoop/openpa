@@ -7,6 +7,7 @@
  * - la classificazione dei prefissi mappati sullo stesso host: privato, lingua (RelatedSiteAccessList),
  *   duplicato dello stesso database (es. /new), altro sito con un altro database (es. /agenda);
  * - le righe Sitemap di robots.txt, una per lingua;
+ * - gli alias tradotti dei sottoalberi vietati/consentiti, indipendenti dalla SiteLanguageList;
  * - il prefisso della lingua nell'indice e negli URL della sitemap, ricavato dalla mappa e non dalla richiesta
  *   (qui il test gira da CLI, dove la richiesta non ha prefisso);
  * - la sitemap non servita sui siteaccess fuori dalla RelatedSiteAccessList.
@@ -88,6 +89,29 @@ if (!OpenPASitemapBuilder::isEnabled()) {
     $expected = [];
 }
 $assert('robots: una riga Sitemap per la radice e per /zz', $matches[1] === $expected, implode(', ', $matches[1]));
+
+// alias dei sottoalberi in tutte le lingue, qualunque sia la SiteLanguageList del siteaccess:
+// i crawler leggono solo /robots.txt della radice, che deve vietare anche /en/Classifications
+$languages = array_values(eZContentLanguage::fetchList());
+if (count($languages) > 1) {
+    $rulesFor = function (array $locales) use ($host) {
+        eZContentLanguage::setPrioritizedLanguages($locales);
+        $rules = (new OpenPACrawlPolicy($host))->getGroupRules();
+        $after = eZContentLanguage::prioritizedLanguageCodes();
+        eZContentLanguage::clearPrioritizedLanguages();
+        return [$rules, $after];
+    };
+    $first = $languages[0]->attribute('locale');
+    $all = array_map(function ($language) {
+        return $language->attribute('locale');
+    }, $languages);
+    list($rulesOne, $afterOne) = $rulesFor([$first]);
+    list($rulesAll) = $rulesFor($all);
+    $assert('robots: stesse regole con una sola lingua del siteaccess o con tutte', $rulesOne === $rulesAll);
+    $assert('robots: lingue del siteaccess ripristinate dopo la lettura degli alias', $afterOne === [$first], implode(', ', $afterOne));
+} else {
+    echo "skip alias in piu' lingue: una sola lingua nel database\n";
+}
 
 // altro sito sullo stesso host (altro database): ne' pubblico ne' vietato, nessuna Sitemap.
 // Se il database arriva da EZINI_* (immagine docker) setVariable non ha effetto: il caso e' coperto

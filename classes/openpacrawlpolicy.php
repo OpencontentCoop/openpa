@@ -423,8 +423,25 @@ class OpenPACrawlPolicy
      */
     private function parseCustomRobotsText()
     {
-        $text = (string)OpenPAINI::variable('Seo', 'RobotsText', '');
-        return self::parseRobotsText($text);
+        return self::parseRobotsText(self::mainLanguageRobotsText());
+    }
+
+    /**
+     * Campo robots dell'ente nella lingua principale. Le impostazioni SEO sono salvate per lingua
+     * (OpenPAINI::getLocalePrefix), ma i crawler leggono solo /robots.txt della radice: /en/robots.txt
+     * e /de/robots.txt devono avere le stesse regole, non quelle scritte nella traduzione.
+     * @return string
+     */
+    private static function mainLanguageRobotsText()
+    {
+        if (OpenPAINI::getLocalePrefix() !== '') {
+            $siteData = eZSiteData::fetchByName('SeoSettings');
+            if ($siteData instanceof eZSiteData) {
+                $data = json_decode((string)$siteData->attribute('value'), true);
+                return is_array($data) && isset($data['robotsText']) ? trim((string)$data['robotsText']) : '';
+            }
+        }
+        return (string)OpenPAINI::variable('Seo', 'RobotsText', '');
     }
 
     /**
@@ -590,7 +607,8 @@ class OpenPACrawlPolicy
     }
 
     /**
-     * URL alias del nodo in tutte le lingue del sito, gia' codificati per l'uso in un URL.
+     * URL alias del nodo in tutte le lingue del database (non solo quelle del siteaccess corrente),
+     * gia' codificati per l'uso in un URL.
      * @return string[] es. ['/Media/Domande-frequenti']
      */
     private static function nodeUrlPaths(eZContentObjectTreeNode $node)
@@ -601,10 +619,27 @@ class OpenPACrawlPolicy
             return [];
         }
         $paths = [];
-        foreach (eZContentLanguage::fetchList() as $language) {
-            $path = eZURLAliasML::fetchPathByActionList('eznode', $ids, $language->attribute('locale'));
-            if (is_string($path) && trim($path, '/') !== '') {
-                $paths[self::encodePath('/' . trim($path, '/'))] = true;
+        // fetchPathByActionList filtra gli alias con le lingue del siteaccess corrente (SiteLanguageList):
+        // senza allargarle, il robots.txt della radice non vedrebbe gli alias tradotti (es. /en/Classifications)
+        // si ripristina la lista esatta (anche se impostata da altri con setPrioritizedLanguages)
+        $previousLanguages = isset($GLOBALS['eZContentLanguagePrioritizedLanguages'])
+            ? $GLOBALS['eZContentLanguagePrioritizedLanguages'] : null;
+        $allLanguages = eZContentLanguage::fetchList();
+        eZContentLanguage::setPrioritizedLanguages(array_map(function ($language) {
+            return $language->attribute('locale');
+        }, $allLanguages));
+        try {
+            foreach ($allLanguages as $language) {
+                $path = eZURLAliasML::fetchPathByActionList('eznode', $ids, $language->attribute('locale'));
+                if (is_string($path) && trim($path, '/') !== '') {
+                    $paths[self::encodePath('/' . trim($path, '/'))] = true;
+                }
+            }
+        } finally {
+            if ($previousLanguages === null) {
+                unset($GLOBALS['eZContentLanguagePrioritizedLanguages']);
+            } else {
+                $GLOBALS['eZContentLanguagePrioritizedLanguages'] = $previousLanguages;
             }
         }
         $fallback = $node->urlAlias();

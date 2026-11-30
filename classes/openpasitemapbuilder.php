@@ -384,15 +384,13 @@ class OpenPASitemapBuilder
             return null;
         }
 
-        $dom = new DOMDocument('1.0', 'UTF-8');
-        $root = $dom->appendChild($dom->createElementNS(self::SITEMAP_NS, 'urlset'));
-        $count = 0;
-
-        if ($page === 1) {
-            foreach ($this->getSectionMenuItems($section) as $item) {
-                $count += $this->appendUrl($dom, $root, $item['path'], $item['lastmod']);
-            }
+        // path => lastmod. Una voce di menu senza node_id (es. Amministrazione trasparente) puo' avere lo stesso
+        // URL di un contenuto della sezione: si elenca una volta sola, a pagina 1, col lastmod piu' recente.
+        $menuPaths = [];
+        foreach ($this->getSectionMenuItems($section) as $item) {
+            $menuPaths[self::pathKey($item['path'])] = (int)$item['lastmod'];
         }
+        $entries = $page === 1 ? $menuPaths : [];
 
         $query = $this->getSectionContentQuery($section);
         if ($query !== null && $pages[$page]['first_node'] !== null) {
@@ -408,12 +406,37 @@ class OpenPASitemapBuilder
             $this->logQuery('content:' . $section . ':' . $page, $start, count($rows));
 
             foreach ($this->resolveContentPaths($rows) as $item) {
-                $count += $this->appendUrl($dom, $root, $item['path'], $item['lastmod']);
+                $key = self::pathKey($item['path']);
+                if (isset($menuPaths[$key])) {
+                    if ($page === 1) {
+                        $entries[$key] = max($entries[$key], (int)$item['lastmod']);
+                    }
+                    $this->stats['duplicates'] = (isset($this->stats['duplicates']) ? $this->stats['duplicates'] : 0) + 1;
+                    continue;
+                }
+                $entries[$key] = isset($entries[$key]) ? max($entries[$key], (int)$item['lastmod']) : (int)$item['lastmod'];
             }
+        }
+
+        $dom = new DOMDocument('1.0', 'UTF-8');
+        $root = $dom->appendChild($dom->createElementNS(self::SITEMAP_NS, 'urlset'));
+        $count = 0;
+        foreach ($entries as $path => $lastmod) {
+            $count += $this->appendUrl($dom, $root, $path, $lastmod);
         }
 
         $this->stats['urls'] = $count;
         return $dom->saveXML();
+    }
+
+    /**
+     * Path normalizzato come lo scrive appendUrl (senza prefisso della lingua), per confrontare menu e contenuti.
+     * @param string $path
+     * @return string
+     */
+    private static function pathKey($path)
+    {
+        return OpenPACrawlPolicy::encodePath('/' . trim((string)$path, '/'));
     }
 
     /**
