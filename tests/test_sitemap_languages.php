@@ -2,12 +2,14 @@
 /**
  * Test di integrazione per siti con piu' lingue e siteaccess duplicati (richiede il kernel eZ e un DB installato).
  * Non modifica file ne' cache: imposta la mappa dei siteaccess solo in memoria e genera la sitemap senza cache.
+ * Scrive per un attimo il campo robots nelle righe SeoSettings di ezsite_data e lo ripristina subito.
  *
  * Copre:
  * - la classificazione dei prefissi mappati sullo stesso host: privato, lingua (RelatedSiteAccessList),
  *   duplicato dello stesso database (es. /new), altro sito con un altro database (es. /agenda);
  * - le righe Sitemap di robots.txt, una per lingua;
  * - gli alias tradotti dei sottoalberi vietati/consentiti, indipendenti dalla SiteLanguageList;
+ * - il campo robots dell'ente letto dalla lingua della radice;
  * - il prefisso della lingua nell'indice e negli URL della sitemap, ricavato dalla mappa e non dalla richiesta
  *   (qui il test gira da CLI, dove la richiesta non ha prefisso);
  * - la sitemap non servita sui siteaccess fuori dalla RelatedSiteAccessList.
@@ -111,6 +113,59 @@ if (count($languages) > 1) {
     $assert('robots: lingue del siteaccess ripristinate dopo la lettura degli alias', $afterOne === [$first], implode(', ', $afterOne));
 } else {
     echo "skip alias in piu' lingue: una sola lingua nel database\n";
+}
+
+// campo robots dell'ente: si legge dalle impostazioni SEO della lingua della radice, non da quelle del
+// siteaccess corrente. Le righe ezsite_data toccate sono ripristinate subito dopo.
+$siteIni->setVariable('SiteAccessSettings', 'HostUriMatchMapItems', [
+    "$host;backend;test_backend",
+    "$host;zz;$currentName",
+    "$host;;test_root",
+]);
+$policy = new OpenPACrawlPolicy($host);
+$assert('radice: siteaccess da host;;', $policy->getRootSiteaccess(), 'test_root');
+$rootRow = OpenPACrawlPolicy::seoSettingsName(
+    eZSiteAccess::getIni('test_root', 'site.ini')->variable('RegionalSettings', 'ContentObjectLocale')
+);
+$currentRow = OpenPAINI::getLocalePrefix() . 'SeoSettings';
+$setRobotsText = function ($name, $text) {
+    $row = eZSiteData::fetchByName($name);
+    $previous = $row instanceof eZSiteData ? $row->attribute('value') : null;
+    $data = $previous !== null ? (array)json_decode($previous, true) : [];
+    $data['robotsText'] = $text;
+    if (!$row instanceof eZSiteData) {
+        $row = eZSiteData::create($name, '');
+    }
+    $row->setAttribute('value', json_encode($data));
+    $row->store();
+    return $previous;
+};
+$restore = function ($name, $previous) {
+    $row = eZSiteData::fetchByName($name);
+    if ($previous === null) {
+        if ($row instanceof eZSiteData) {
+            $row->remove();
+        }
+    } elseif ($row instanceof eZSiteData) {
+        $row->setAttribute('value', $previous);
+        $row->store();
+    }
+};
+$previousRoot = $setRobotsText($rootRow, 'Disallow: /test-radice');
+$previousCurrent = $currentRow !== $rootRow ? $setRobotsText($currentRow, 'Disallow: /test-traduzione') : null;
+try {
+    $policy = new OpenPACrawlPolicy($host);
+    $assert('robots: regole del campo robots della radice', !$policy->isAllowed('/test-radice'));
+    if ($currentRow !== $rootRow) {
+        $assert('robots: campo robots della traduzione ignorato', $policy->isAllowed('/test-traduzione'));
+    } else {
+        echo "skip campo robots della traduzione: il siteaccess corrente ha la lingua della radice\n";
+    }
+} finally {
+    $restore($rootRow, $previousRoot);
+    if ($currentRow !== $rootRow) {
+        $restore($currentRow, $previousCurrent);
+    }
 }
 
 // altro sito sullo stesso host (altro database): ne' pubblico ne' vietato, nessuna Sitemap.

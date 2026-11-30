@@ -131,6 +131,20 @@ $classify('en', 'comune_eng_frontend', $related, function () use (&$called) {
 });
 $assert('prefisso: database letto solo per i siteaccess fuori lista', $called, false);
 
+// siteaccess della radice e impostazioni SEO da cui leggere il campo robots
+$hostUri = [
+    ['comune.it', 'backend', 'comune_backend'],
+    ['altro.it', '', 'altro_frontend'],
+    ['comune.it', 'en', 'comune_eng_frontend'],
+    ['Comune.it:443', '', 'comune_frontend'],
+];
+$assert('radice: voce host;; di HostUriMatchMapItems', OpenPACrawlPolicy::findRootSiteaccess('comune.it', $hostUri, [], 'default'), 'comune_frontend');
+$assert('radice: HostMatchMapItems se manca host;;', OpenPACrawlPolicy::findRootSiteaccess('nuovo.it', $hostUri, [['nuovo.it', 'nuovo_frontend']], 'default'), 'nuovo_frontend');
+$assert('radice: DefaultAccess come ultima scelta', OpenPACrawlPolicy::findRootSiteaccess('nuovo.it', $hostUri, [], 'default'), 'default');
+$assert('SeoSettings: italiano senza prefisso', OpenPACrawlPolicy::seoSettingsName('ita-IT'), 'SeoSettings');
+$assert('SeoSettings: altre lingue con prefisso', OpenPACrawlPolicy::seoSettingsName('ger-DE'), 'ger-DE-SeoSettings');
+$assert('SeoSettings: locale vuoto', OpenPACrawlPolicy::seoSettingsName(''), 'SeoSettings');
+
 // codifica dei path
 $assert('encodePath spazi', OpenPACrawlPolicy::encodePath('/Media/Domande frequenti'), '/Media/Domande%20frequenti');
 $assert('encodePath idempotente', OpenPACrawlPolicy::encodePath('/Media/Domande%20frequenti'), '/Media/Domande%20frequenti');

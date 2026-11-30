@@ -423,25 +423,87 @@ class OpenPACrawlPolicy
      */
     private function parseCustomRobotsText()
     {
-        return self::parseRobotsText(self::mainLanguageRobotsText());
+        return self::parseRobotsText($this->rootLanguageRobotsText());
     }
 
     /**
-     * Campo robots dell'ente nella lingua principale. Le impostazioni SEO sono salvate per lingua
-     * (OpenPAINI::getLocalePrefix), ma i crawler leggono solo /robots.txt della radice: /en/robots.txt
-     * e /de/robots.txt devono avere le stesse regole, non quelle scritte nella traduzione.
+     * Campo robots dell'ente letto dalle impostazioni SEO della lingua del siteaccess della radice.
+     * Le impostazioni SEO sono salvate per lingua (OpenPAINI::getLocalePrefix), ma i crawler leggono solo
+     * /robots.txt della radice: /en/robots.txt e /de/robots.txt devono avere le stesse regole, non quelle
+     * scritte nella traduzione.
      * @return string
      */
-    private static function mainLanguageRobotsText()
+    private function rootLanguageRobotsText()
     {
-        if (OpenPAINI::getLocalePrefix() !== '') {
-            $siteData = eZSiteData::fetchByName('SeoSettings');
-            if ($siteData instanceof eZSiteData) {
-                $data = json_decode((string)$siteData->attribute('value'), true);
-                return is_array($data) && isset($data['robotsText']) ? trim((string)$data['robotsText']) : '';
+        $current = eZSiteAccess::current();
+        $currentName = isset($current['name']) ? $current['name'] : '';
+        $root = $this->getRootSiteaccess();
+        if ($root === '' || strtolower($root) === strtolower($currentName)) {
+            return (string)OpenPAINI::variable('Seo', 'RobotsText', '');
+        }
+        $locale = (string)eZSiteAccess::getIni($root, 'site.ini')->variable('RegionalSettings', 'ContentObjectLocale');
+        $siteData = eZSiteData::fetchByName(self::seoSettingsName($locale));
+        if (!$siteData instanceof eZSiteData) {
+            // OpenPAINI crea la riga al primo accesso alla radice, con il campo robots vuoto
+            return '';
+        }
+        $data = json_decode((string)$siteData->attribute('value'), true);
+        return is_array($data) && isset($data['robotsText']) ? trim((string)$data['robotsText']) : '';
+    }
+
+    /**
+     * Nome della riga ezsite_data con le impostazioni SEO di una lingua, come OpenPAINI::getLocalePrefix:
+     * per ita-IT la riga non ha prefisso, per le altre lingue e' "<locale>-SeoSettings".
+     * @param string $locale
+     * @return string
+     */
+    public static function seoSettingsName($locale)
+    {
+        $locale = trim((string)$locale);
+        return ($locale === '' || $locale === 'ita-IT' ? '' : $locale . '-') . 'SeoSettings';
+    }
+
+    /**
+     * Siteaccess servito sulla radice di questo host (es. frontend), '' se non si ricava.
+     * @return string
+     */
+    public function getRootSiteaccess()
+    {
+        $ini = eZINI::instance();
+        $items = function ($name) use ($ini) {
+            return $ini->hasVariable('SiteAccessSettings', $name) ? (array)$ini->variableArray('SiteAccessSettings', $name) : [];
+        };
+        return self::findRootSiteaccess(
+            $this->host,
+            $items('HostUriMatchMapItems'),
+            $items('HostMatchMapItems'),
+            $ini->hasVariable('SiteSettings', 'DefaultAccess') ? (string)$ini->variable('SiteSettings', 'DefaultAccess') : ''
+        );
+    }
+
+    /**
+     * Siteaccess della radice: voce di HostUriMatchMapItems con questo host e uri vuoto, poi
+     * HostMatchMapItems con questo host, poi DefaultAccess.
+     * @param string $host
+     * @param array $hostUriItems voci gia' divise (host, uri, siteaccess)
+     * @param array $hostItems voci gia' divise (host, siteaccess)
+     * @param string $defaultAccess
+     * @return string
+     */
+    public static function findRootSiteaccess($host, array $hostUriItems, array $hostItems, $defaultAccess)
+    {
+        $host = self::normalizeHost($host);
+        foreach ($hostUriItems as $item) {
+            if (is_array($item) && count($item) >= 3 && self::normalizeHost($item[0]) === $host && trim($item[1], '/ ') === '') {
+                return trim($item[2]);
             }
         }
-        return (string)OpenPAINI::variable('Seo', 'RobotsText', '');
+        foreach ($hostItems as $item) {
+            if (is_array($item) && count($item) >= 2 && self::normalizeHost($item[0]) === $host) {
+                return trim($item[1]);
+            }
+        }
+        return trim((string)$defaultAccess);
     }
 
     /**
@@ -621,7 +683,8 @@ class OpenPACrawlPolicy
         $paths = [];
         // fetchPathByActionList filtra gli alias con le lingue del siteaccess corrente (SiteLanguageList):
         // senza allargarle, il robots.txt della radice non vedrebbe gli alias tradotti (es. /en/Classifications)
-        // si ripristina la lista esatta (anche se impostata da altri con setPrioritizedLanguages)
+        // si ripristina la lista esatta (anche se impostata da altri con setPrioritizedLanguages) scrivendo
+        // la variabile interna di eZContentLanguage: il kernel legacy non ha un'API per salvarla e ripristinarla
         $previousLanguages = isset($GLOBALS['eZContentLanguagePrioritizedLanguages'])
             ? $GLOBALS['eZContentLanguagePrioritizedLanguages'] : null;
         $allLanguages = eZContentLanguage::fetchList();
