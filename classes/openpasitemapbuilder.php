@@ -384,16 +384,7 @@ class OpenPASitemapBuilder
             return null;
         }
 
-        $dom = new DOMDocument('1.0', 'UTF-8');
-        $root = $dom->appendChild($dom->createElementNS(self::SITEMAP_NS, 'urlset'));
-        $count = 0;
-
-        if ($page === 1) {
-            foreach ($this->getSectionMenuItems($section) as $item) {
-                $count += $this->appendUrl($dom, $root, $item['path'], $item['lastmod']);
-            }
-        }
-
+        $contentItems = [];
         $query = $this->getSectionContentQuery($section);
         if ($query !== null && $pages[$page]['first_node'] !== null) {
             $range = 't.node_id >= ' . (int)$pages[$page]['first_node'];
@@ -406,14 +397,69 @@ class OpenPASitemapBuilder
                 "SELECT t.node_id, t.path_string, o.modified {$query} AND $range ORDER BY t.node_id LIMIT $limit"
             );
             $this->logQuery('content:' . $section . ':' . $page, $start, count($rows));
+            $contentItems = $this->resolveContentPaths($rows);
+        }
 
-            foreach ($this->resolveContentPaths($rows) as $item) {
-                $count += $this->appendUrl($dom, $root, $item['path'], $item['lastmod']);
-            }
+        list($entries, $duplicates) = self::mergeSectionEntries($this->getSectionMenuItems($section), $contentItems, $page);
+        if ($duplicates > 0) {
+            $this->stats['duplicates'] = $duplicates;
+        }
+
+        $dom = new DOMDocument('1.0', 'UTF-8');
+        $root = $dom->appendChild($dom->createElementNS(self::SITEMAP_NS, 'urlset'));
+        $count = 0;
+        foreach ($entries as $path => $lastmod) {
+            $count += $this->appendUrl($dom, $root, $path, $lastmod);
         }
 
         $this->stats['urls'] = $count;
         return $dom->saveXML();
+    }
+
+    /**
+     * URL di una pagina di sezione: voci di menu (solo a pagina 1) e contenuti, ognuno una volta sola.
+     * Una voce di menu senza node_id (es. Amministrazione trasparente) puo' avere lo stesso URL di un
+     * contenuto della sezione: resta la voce di menu a pagina 1, col lastmod piu' recente dei due.
+     * Limite noto: se il contenuto duplicato cade in una pagina successiva viene scartato e il suo lastmod
+     * non aggiorna la voce di pagina 1; getSectionPages() conta comunque il duplicato in 'count'.
+     *
+     * @param array<int, array{path: string, lastmod: int}> $menuItems
+     * @param array<int, array{path: string, lastmod: int}> $contentItems contenuti di questa pagina
+     * @param int $page
+     * @return array{0: array<string, int>, 1: int} path normalizzato => lastmod, numero di duplicati scartati
+     */
+    public static function mergeSectionEntries(array $menuItems, array $contentItems, $page)
+    {
+        $menuPaths = [];
+        foreach ($menuItems as $item) {
+            $key = self::pathKey($item['path']);
+            $menuPaths[$key] = isset($menuPaths[$key]) ? max($menuPaths[$key], (int)$item['lastmod']) : (int)$item['lastmod'];
+        }
+        $entries = (int)$page === 1 ? $menuPaths : [];
+        $duplicates = 0;
+        foreach ($contentItems as $item) {
+            $key = self::pathKey($item['path']);
+            $lastmod = (int)$item['lastmod'];
+            if (isset($menuPaths[$key])) {
+                if ((int)$page === 1) {
+                    $entries[$key] = max($entries[$key], $lastmod);
+                }
+                $duplicates++;
+                continue;
+            }
+            $entries[$key] = isset($entries[$key]) ? max($entries[$key], $lastmod) : $lastmod;
+        }
+        return [$entries, $duplicates];
+    }
+
+    /**
+     * Path normalizzato come lo scrive appendUrl (senza prefisso della lingua), per confrontare menu e contenuti.
+     * @param string $path
+     * @return string
+     */
+    private static function pathKey($path)
+    {
+        return OpenPACrawlPolicy::encodePath('/' . trim((string)$path, '/'));
     }
 
     /**
