@@ -174,9 +174,11 @@ class OpenPAOperator
                 }
                 if ($addNoIndex){
                     $operatorValue = '<!-- ' . $siteUrl . ' --><meta name="robots" content="NOINDEX,NOFOLLOW" />';
-                } elseif (isset($moduleResult['content_info']['node_id'])
-                    && OpenPANoIndexPolicy::isNoIndexNodeId($moduleResult['content_info']['node_id'])) {
-                    // contenuto escluso dall'ente (openpa.ini [NoIndex])
+                } elseif (OpenPANoIndexPolicy::isNoIndexPage(
+                    $path,
+                    isset($GLOBALS['eZRequestedModuleParams']['module_name']) ? $GLOBALS['eZRequestedModuleParams']['module_name'] : ''
+                )) {
+                    // pagina esclusa dall'ente (openpa.ini [NoIndex])
                     $operatorValue = '<meta name="robots" content="NOINDEX,NOFOLLOW" />';
                 }
                 break;
