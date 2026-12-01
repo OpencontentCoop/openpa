@@ -741,6 +741,17 @@ class OpenPASitemapBuilder
             $where[] = 'NOT ' . $condition;
         }
 
+        // contenuti che l'ente non vuole indicizzare (openpa.ini [NoIndex]), senza passare dal robots.txt
+        $noIndexCondition = OpenPANoIndexPolicy::sitemapSqlCondition(
+            OpenPANoIndexPolicy::getSubtreePathStrings(),
+            function ($value) use ($db) {
+                return $db->escapeString($value);
+            }
+        );
+        if ($noIndexCondition !== null) {
+            $where[] = $noIndexCondition;
+        }
+
         if (!empty($this->menuNodeIds)) {
             $where[] = $db->generateSQLINStatement($this->menuNodeIds, 't.node_id', true, false, 'int');
         }

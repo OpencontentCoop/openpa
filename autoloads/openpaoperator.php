@@ -174,6 +174,12 @@ class OpenPAOperator
                 }
                 if ($addNoIndex){
                     $operatorValue = '<!-- ' . $siteUrl . ' --><meta name="robots" content="NOINDEX,NOFOLLOW" />';
+                } elseif (OpenPANoIndexPolicy::isNoIndexPage(
+                    $path,
+                    isset($GLOBALS['eZRequestedModuleParams']['module_name']) ? $GLOBALS['eZRequestedModuleParams']['module_name'] : ''
+                )) {
+                    // pagina esclusa dall'ente (openpa.ini [NoIndex])
+                    $operatorValue = '<meta name="robots" content="NOINDEX,NOFOLLOW" />';
                 }
                 break;
             }
