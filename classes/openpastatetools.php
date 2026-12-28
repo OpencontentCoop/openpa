@@ -421,83 +421,122 @@ class OpenPAStateTools
         return $stateObject;
     }
 
+    /**
+     * Valuta tutte le regole della classe su uno stato simulato e scrive solo lo stato finale,
+     * se diverso da quello iniziale. Prima ogni regola scriveva subito: due regole in conflitto
+     * (es. set_public_by_published e set_private_by_dead_line su una notizia scaduta) cambiavano
+     * lo stato avanti e indietro a ogni esecuzione, con svuotamento della cache, BAN a Varnish,
+     * reindicizzazione e una riga in change_register ogni volta.
+     */
     private function changeCurrentObjectState()
     {
         if ($this->log) $this->notice("{$this->currentObject->attribute( 'class_identifier' )} Oggetto #{$this->currentObject->attribute( 'id' )} - {$this->currentObject->attribute( 'name' )}");
-        if (isset($this->rules[$this->currentObject->attribute('class_identifier')])) {
-            foreach ($this->rules[$this->currentObject->attribute('class_identifier')] as $ruleIdentifier => $ruleSettings) {
-                $this->runCurrentChangeObjectStateRule($ruleIdentifier, $ruleSettings);
+        $classIdentifier = $this->currentObject->attribute('class_identifier');
+        if (!isset($this->rules[$classIdentifier])) {
+            return;
+        }
+
+        $states = array();
+        $ruleList = array();
+        foreach ($this->rules[$classIdentifier] as $ruleIdentifier => $ruleSettings) {
+            try {
+                $currentState = self::getState($ruleSettings['CurrentState'], true);
+                $destinationState = self::getState($ruleSettings['DestinationState']);
+            } catch (Exception $e) {
+                eZDebug::writeError($e->getMessage(), __METHOD__);
+                if ($this->log) $this->error(" - [$ruleIdentifier] " . $e->getMessage());
+                continue;
             }
+            $states[$destinationState->attribute('id')] = $destinationState;
+            $conditions = $ruleSettings['Conditions'];
+            $ruleList[] = array(
+                'identifier' => $ruleIdentifier,
+                'current' => $currentState instanceof eZContentObjectState ? (int)$currentState->attribute('id') : null,
+                'destination' => (int)$destinationState->attribute('id'),
+                'destination_group' => (int)$destinationState->attribute('group_id'),
+                'conditions' => function () use ($conditions, $ruleIdentifier) {
+                    if ($this->log) $this->notice("[$ruleIdentifier]");
+                    $pass = true;
+                    foreach ($conditions as $condition) {
+                        if ($this->log) $this->notice(" - $condition ", false);
+                        $conditionPass = $this->verifyConditionForCurrentObject($condition);
+                        if ($this->log) $this->notice('Condizione: ' . var_export($conditionPass, 1));
+                        if (!$conditionPass) {
+                            $pass = false;
+                        }
+                    }
+                    return $pass;
+                },
+            );
+        }
+
+        $changes = self::resolveStateChanges($this->getCurrentObjectStateIdListByGroup(), $ruleList);
+
+        foreach ($changes as $change) {
+            $toState = $states[$change['state_id']];
+            $this->currentObject->assignState($toState);
+            $relatedChanges = $this->changeCurrentObjectRelatedFilesState($toState);
+            $this->registerChangeState($toState, $change['rule'], $relatedChanges);
+            if ($this->log) $this->warning(" - Aggiornamento stato a {$toState->attribute('identifier')}");
+        }
+        if (count($changes) > 0) {
+            $this->flushCurrentObject();
         }
     }
 
-    private function runCurrentChangeObjectStateRule($ruleIdentifier, $ruleSettings)
+    /**
+     * Applica le regole in ordine a uno stato simulato (gruppo => stato) e restituisce solo i
+     * gruppi il cui stato finale è diverso da quello iniziale. Logica pura, senza kernel eZ.
+     *
+     * @param int[] $initialStateIdsByGroup group_id => state_id
+     * @param array $ruleList elenco di regole: identifier, current (state_id o null per '*'),
+     *                        destination (state_id), destination_group (group_id),
+     *                        conditions (callable che restituisce bool, chiamata solo se serve)
+     * @return array group_id => ['state_id' => int, 'rule' => string] (ultima regola applicata)
+     */
+    public static function resolveStateChanges(array $initialStateIdsByGroup, array $ruleList)
     {
-        // stato corrente
-        $isInRuleCurrentState = true;
-        $currentStateIdentifier = $ruleSettings['CurrentState'];
-        if ($this->log) $this->notice("[$ruleIdentifier]");
-        try {
-            $currentState = self::getState($currentStateIdentifier, true);
-        } catch (Exception $e) {
-            eZDebug::writeError($e->getMessage(), __METHOD__);
-            if ($this->log) $this->error(" - " . $e->getMessage());
-            return false;
-        }
-        if ($currentStateIdentifier !== '*' && !in_array($currentState->attribute('id'), $this->currentObject->attribute('state_id_array'))) {
-            $realCurrentStateIdentifiers = implode(', ', $this->currentObject->attribute('state_identifier_array'));
-            if ($this->log) $this->notice(" - L'oggetto non è in stato corrente $currentStateIdentifier ma in $realCurrentStateIdentifiers");
-            //$isInRuleCurrentState = false;
-            return false;
+        $simulated = $initialStateIdsByGroup;
+        $applied = array();
+        foreach ($ruleList as $rule) {
+            if ($rule['current'] !== null && !in_array($rule['current'], $simulated)) {
+                continue;
+            }
+            if (in_array($rule['destination'], $simulated)) {
+                continue;
+            }
+            if (!call_user_func($rule['conditions'])) {
+                continue;
+            }
+            $simulated[$rule['destination_group']] = $rule['destination'];
+            $applied[$rule['destination_group']] = $rule['identifier'];
         }
 
-        // stato futuro
-        $isInRuleDestinationState = false;
-        $destinationStateIdentifier = $ruleSettings['DestinationState'];
-        try {
-            $destinationState = self::getState($destinationStateIdentifier);
-        } catch (Exception $e) {
-            eZDebug::writeError($e->getMessage(), __METHOD__);
-            if ($this->log) $this->error(" - " . $e->getMessage());
-            return false;
-        }
-        if (in_array($destinationState->attribute('id'), $this->currentObject->attribute('state_id_array'))) {
-            if ($this->log) $this->notice(" - L'oggetto è già in stato destinazione $destinationStateIdentifier");
-            //$isInRuleDestinationState = true;
-            return false;
-        }
-
-        // condizioni
-        $passValidations = true;
-        foreach ($ruleSettings['Conditions'] as $condition) {
-            if ($this->log) $this->notice(" - $condition ", false);
-            $pass = $this->verifyConditionForCurrentObject($condition);
-            if ($this->log) $this->notice('Condizione: ' . var_export($pass, 1));
-            if (!$pass) {
-                $passValidations = false;
+        $changes = array();
+        foreach ($applied as $groupId => $ruleIdentifier) {
+            $initial = isset($initialStateIdsByGroup[$groupId]) ? $initialStateIdsByGroup[$groupId] : null;
+            if ($simulated[$groupId] !== $initial) {
+                $changes[$groupId] = array('state_id' => $simulated[$groupId], 'rule' => $ruleIdentifier);
             }
         }
 
-        if (!$passValidations) {
-            return false;
+        return $changes;
+    }
+
+    /**
+     * @return int[] group_id => state_id dell'oggetto corrente
+     */
+    private function getCurrentObjectStateIdListByGroup()
+    {
+        $list = array();
+        foreach ($this->currentObject->attribute('state_id_array') as $stateId) {
+            $state = eZContentObjectState::fetchById($stateId);
+            if ($state instanceof eZContentObjectState) {
+                $list[(int)$state->attribute('group_id')] = (int)$stateId;
+            }
         }
 
-        $toState = null;
-        if ($passValidations && $isInRuleCurrentState && !$isInRuleDestinationState) {
-            $toState = $destinationState;
-        } /*elseif (!$passValidations && !$isInRuleCurrentState && $isInRuleDestinationState) {
-            $toState = $currentState;
-        }*/
-
-        if ($toState instanceof eZContentObjectState) {
-            $this->currentObject->assignState($toState);
-            $relatedChanges = $this->changeCurrentObjectRelatedFilesState($toState);
-            $this->registerChangeState($toState, $ruleIdentifier, $relatedChanges);
-            $this->flushCurrentObject();
-            if ($this->log) $this->warning(" - Aggiornamento stato a {$toState->attribute('identifier')}");
-            return true;
-        }
-        return false;
+        return $list;
     }
 
     private function changeCurrentObjectRelatedFilesState(eZContentObjectState $state)
