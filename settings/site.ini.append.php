@@ -4,6 +4,9 @@
 # Per impedire l'indicizzazione dei file scaricati con content/download attivare la seguente regola
 #Listeners[]=content/download@OpenPADownloadFilter::addXRobotsTagHeader
 Listeners[]=cluster/loadMetadata@OpenPADFSFileHandlerDFSDispatcher::loadMetadata
+# ETag e Last-Modified veri sulle pagine (openpa.ini [HttpCacheValidators])
+Listeners[]=content/view@OpenPAHttpCacheValidators::onContentView
+Listeners[]=response/output@OpenPAHttpCacheValidators::onResponseOutput
 
 
 [Cache]
