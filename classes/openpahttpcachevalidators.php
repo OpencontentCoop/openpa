@@ -11,8 +11,11 @@
  *   della pagina (menu, footer, blocchi, contenuti collegati). Browser e Varnish
  *   la usano per primi (If-None-Match ha la precedenza su If-Modified-Since,
  *   RFC 7232 3.3), quindi nessuno riceve un 304 su una pagina cambiata;
- * - Last-Modified = data di modifica del contenuto mostrato (il più recente tra
- *   l'oggetto e i nodi figli, modified_subnode), solo per le viste dei nodi che
+ * - Last-Modified = data di modifica del contenuto mostrato: il più recente tra
+ *   l'oggetto, i nodi figli (modified_subnode) e gli oggetti collegati nei due
+ *   versi (la pagina di un servizio mostra orari e indirizzo dell'ufficio, quella
+ *   di un ufficio i servizi che lo citano). Serve dove l'ETag non arriva al client
+ *   (Cloudflare lo toglie quando riscrive l'HTML). Solo per le viste dei nodi che
  *   l'utente può leggere e che non sono composte da blocchi (attributo ezpage:
  *   mostrano contenuti di altre parti del sito, la data del nodo non basterebbe).
  *
@@ -149,9 +152,46 @@ class OpenPAHttpCacheValidators
         }
 
         return self::contentTimestamp(
-            [(int)$object->attribute('modified'), (int)$node->attribute('modified_subnode')],
+            [
+                (int)$object->attribute('modified'),
+                (int)$node->attribute('modified_subnode'),
+                self::relatedModified((int)$object->attribute('id'), (int)$object->attribute('current_version')),
+            ],
             time()
         );
+    }
+
+    /**
+     * Data di modifica più recente tra gli oggetti pubblicati collegati all'oggetto,
+     * nei due versi (relazioni della versione corrente, e oggetti la cui versione
+     * corrente punta a questo). Una sola query aggregata sugli indici di
+     * ezcontentobject_link; 0 se non ci sono collegamenti.
+     *
+     * @param int $objectId
+     * @param int $version
+     * @return int
+     */
+    private static function relatedModified($objectId, $version)
+    {
+        if ($objectId <= 0) {
+            return 0;
+        }
+        $rows = eZDB::instance()->arrayQuery(
+            "SELECT MAX(modified) AS modified FROM ("
+            . " SELECT o.modified FROM ezcontentobject_link l"
+            . " JOIN ezcontentobject o ON o.id = l.to_contentobject_id"
+            . " WHERE l.from_contentobject_id = " . (int)$objectId
+            . " AND l.from_contentobject_version = " . (int)$version
+            . " AND o.status = 1"
+            . " UNION ALL"
+            . " SELECT o.modified FROM ezcontentobject_link l"
+            . " JOIN ezcontentobject o ON o.id = l.from_contentobject_id AND o.current_version = l.from_contentobject_version"
+            . " WHERE l.to_contentobject_id = " . (int)$objectId
+            . " AND o.status = 1"
+            . ") related"
+        );
+
+        return isset($rows[0]['modified']) ? (int)$rows[0]['modified'] : 0;
     }
 
     private static function isEnabled()
