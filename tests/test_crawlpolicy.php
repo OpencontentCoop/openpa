@@ -151,5 +151,23 @@ $assert('encodePath idempotente', OpenPACrawlPolicy::encodePath('/Media/Domande%
 $assert('encodePath parentesi', OpenPACrawlPolicy::encodePath('/Novita/(tag)/x'), '/Novita/(tag)/x');
 $assert('encodePath accenti', OpenPACrawlPolicy::encodePath('/Novità'), '/Novit%C3%A0');
 
+// default di openpa.ini: Crawl-delay acceso per tutti i siti (cms#613)
+$iniBlock = function ($block) {
+    $ini = file_get_contents(__DIR__ . '/../settings/openpa.ini');
+    $values = [];
+    if (preg_match('/^\[' . preg_quote($block, '/') . '\]\s*$(.*?)(?=^\[|\z)/ms', $ini, $m)) {
+        foreach (preg_split('/\R/', $m[1]) as $line) {
+            if (preg_match('/^([A-Za-z]+)=(.*)$/', trim($line), $kv)) {
+                $values[$kv[1]] = $kv[2];
+            }
+        }
+    }
+    return $values;
+};
+$seo = $iniBlock('Seo');
+$assert('openpa.ini: [Seo] RateLimitingRules acceso di default', isset($seo['RateLimitingRules']) ? $seo['RateLimitingRules'] : null, 'enabled');
+$crawl = $iniBlock('CrawlPolicy');
+$assert('openpa.ini: [CrawlPolicy] CrawlDelay intero positivo', isset($crawl['CrawlDelay']) && ctype_digit($crawl['CrawlDelay']) && (int)$crawl['CrawlDelay'] >= 1, true);
+
 echo $failures === 0 ? "\nOK\n" : "\n$failures FALLITI\n";
 exit($failures === 0 ? 0 : 1);
