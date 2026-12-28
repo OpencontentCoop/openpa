@@ -47,12 +47,14 @@ $assert('data HTTP', OpenPAHttpCacheValidators::httpDate(1790000000), 'Mon, 21 S
 
 // regola unica della data (pagina e sitemap): oggetto, figli, collegamenti nei due versi
 $sql = OpenPAHttpCacheValidators::contentModifiedSql();
-$assert('SQL: data oggetto', strpos($sql, 'GREATEST(o.modified, t.modified_subnode,') === 0, true);
+$assert('SQL: data oggetto', strpos($sql, 'THEN NULL ELSE GREATEST(o.modified, t.modified_subnode,') !== false, true);
 $assert('SQL: collegamenti in uscita sulla versione corrente', strpos($sql, 'lm_l1.from_contentobject_id = o.id AND lm_l1.from_contentobject_version = o.current_version') !== false, true);
 $assert('SQL: collegamenti in entrata da versioni correnti', strpos($sql, 'lm_r2.current_version = lm_l2.from_contentobject_version') !== false && strpos($sql, 'lm_l2.to_contentobject_id = o.id') !== false, true);
 $assert('SQL: solo oggetti pubblicati', substr_count($sql, '.status = 1'), 2);
+$assert('SQL: pagina a blocchi senza data (solo con un blocco nel campo ezpage)', strpos($sql, "CASE WHEN EXISTS (SELECT 1 FROM ezcontentobject_attribute lm_a WHERE lm_a.contentobject_id = o.id AND lm_a.version = o.current_version AND lm_a.data_type_string = 'ezpage' AND lm_a.data_text LIKE '%<block %') THEN NULL") === 0, true);
+$assert('SQL: chiusa la CASE', substr($sql, -4), ' END');
 $assert('SQL: alias ripuliti', strpos(OpenPAHttpCacheValidators::contentModifiedSql("x'; DROP", 'tt'), "x'") === false, true);
-$assert('SQL: alias personalizzati', strpos(OpenPAHttpCacheValidators::contentModifiedSql('obj', 'tr'), 'GREATEST(obj.modified, tr.modified_subnode,') === 0, true);
+$assert('SQL: alias personalizzati', strpos(OpenPAHttpCacheValidators::contentModifiedSql('obj', 'tr'), 'GREATEST(obj.modified, tr.modified_subnode,') !== false, true);
 $sitemap = file_get_contents(__DIR__ . '/../classes/openpasitemapbuilder.php');
 $assert('sitemap usa la stessa regola (contenuti, pagine, menu)', substr_count($sitemap, 'OpenPAHttpCacheValidators::contentModifiedSql()'), 3);
 
