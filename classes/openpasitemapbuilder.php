@@ -588,11 +588,10 @@ class OpenPASitemapBuilder
         $this->loadStructure();
         $items = [];
         if ($section === self::SECTION_PAGES) {
-            $homeLastmod = 0;
-            foreach ($this->menuModified as $modified) {
-                $homeLastmod = max($homeLastmod, $modified);
-            }
-            $items['/'] = ['path' => '/', 'lastmod' => $homeLastmod];
+            // la home con la stessa regola delle altre pagine: di solito è a blocchi, quindi senza data
+            $rootNodeId = (int)eZINI::instance('content.ini')->variable('NodeSettings', 'RootNode');
+            $homeModified = $this->fetchModifiedSubnode([$rootNodeId]);
+            $items['/'] = ['path' => '/', 'lastmod' => isset($homeModified[$rootNodeId]) ? $homeModified[$rootNodeId] : 0];
         }
         if (isset($this->menuTrees[$section])) {
             foreach ($this->menuTrees[$section] as $tree) {

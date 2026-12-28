@@ -16,8 +16,9 @@
  *   versi (la pagina di un servizio mostra orari e indirizzo dell'ufficio, quella
  *   di un ufficio i servizi che lo citano). Serve dove l'ETag non arriva al client
  *   (Cloudflare lo toglie quando riscrive l'HTML). Solo per le viste dei nodi che
- *   l'utente può leggere e che non sono composte da blocchi (attributo ezpage:
- *   mostrano contenuti di altre parti del sito, la data del nodo non basterebbe).
+ *   l'utente può leggere e che non sono composte da blocchi (campo ezpage con
+ *   almeno un blocco: liste e ricerche su altre parti del sito o su altri siti,
+ *   la data non si calcola senza eseguirle; per loro vale solo l'ETag).
  *
  * Varnish risponde 304 da solo alle richieste condizionali sugli oggetti in cache.
  * Si spegne con openpa.ini [HttpCacheValidators] Status=disabled.
@@ -145,12 +146,6 @@ class OpenPAHttpCacheValidators
         if (!$object instanceof eZContentObject || !$object->canRead()) {
             return null;
         }
-        foreach ($object->dataMap() as $attribute) {
-            if ($attribute->attribute('data_type_string') === 'ezpage') {
-                return null;
-            }
-        }
-
         $rows = eZDB::instance()->arrayQuery(
             'SELECT ' . self::contentModifiedSql() . ' AS modified'
             . ' FROM ezcontentobject_tree t JOIN ezcontentobject o ON o.id = t.contentobject_id'
@@ -177,14 +172,21 @@ class OpenPAHttpCacheValidators
         $o = preg_replace('/[^a-z0-9_]/i', '', $object);
         $t = preg_replace('/[^a-z0-9_]/i', '', $tree);
 
-        return "GREATEST($o.modified, $t.modified_subnode,"
+        // pagina a blocchi: il campo ezpage della versione pubblicata contiene almeno un blocco
+        // (liste automatiche, ricerche, contenuti di altri siti). La data non si può dichiarare
+        // senza eseguire i blocchi: NULL, niente Last-Modified né <lastmod>, vale l'ETag.
+        // Un campo ezpage vuoto non conta: la pagina mostra figli e collegati, già nella data.
+        return "CASE WHEN EXISTS (SELECT 1 FROM ezcontentobject_attribute lm_a"
+            . " WHERE lm_a.contentobject_id = $o.id AND lm_a.version = $o.current_version"
+            . " AND lm_a.data_type_string = 'ezpage' AND lm_a.data_text LIKE '%<block %')"
+            . " THEN NULL ELSE GREATEST($o.modified, $t.modified_subnode,"
             . " COALESCE((SELECT MAX(lm_r1.modified) FROM ezcontentobject_link lm_l1"
             . " JOIN ezcontentobject lm_r1 ON lm_r1.id = lm_l1.to_contentobject_id"
             . " WHERE lm_l1.from_contentobject_id = $o.id AND lm_l1.from_contentobject_version = $o.current_version"
             . " AND lm_r1.status = 1), 0),"
             . " COALESCE((SELECT MAX(lm_r2.modified) FROM ezcontentobject_link lm_l2"
             . " JOIN ezcontentobject lm_r2 ON lm_r2.id = lm_l2.from_contentobject_id AND lm_r2.current_version = lm_l2.from_contentobject_version"
-            . " WHERE lm_l2.to_contentobject_id = $o.id AND lm_r2.status = 1), 0))";
+            . " WHERE lm_l2.to_contentobject_id = $o.id AND lm_r2.status = 1), 0)) END";
     }
 
     private static function isEnabled()
