@@ -45,6 +45,17 @@ $assert('nessuna data valida', OpenPAHttpCacheValidators::contentTimestamp([0, -
 $assert('mai nel futuro', OpenPAHttpCacheValidators::contentTimestamp([$now + 3600], $now), $now);
 $assert('data HTTP', OpenPAHttpCacheValidators::httpDate(1790000000), 'Mon, 21 Sep 2026 14:13:20 GMT');
 
+// regola unica della data (pagina e sitemap): oggetto, figli, collegamenti nei due versi
+$sql = OpenPAHttpCacheValidators::contentModifiedSql();
+$assert('SQL: data oggetto', strpos($sql, 'GREATEST(o.modified, t.modified_subnode,') === 0, true);
+$assert('SQL: collegamenti in uscita sulla versione corrente', strpos($sql, 'lm_l1.from_contentobject_id = o.id AND lm_l1.from_contentobject_version = o.current_version') !== false, true);
+$assert('SQL: collegamenti in entrata da versioni correnti', strpos($sql, 'lm_r2.current_version = lm_l2.from_contentobject_version') !== false && strpos($sql, 'lm_l2.to_contentobject_id = o.id') !== false, true);
+$assert('SQL: solo oggetti pubblicati', substr_count($sql, '.status = 1'), 2);
+$assert('SQL: alias ripuliti', strpos(OpenPAHttpCacheValidators::contentModifiedSql("x'; DROP", 'tt'), "x'") === false, true);
+$assert('SQL: alias personalizzati', strpos(OpenPAHttpCacheValidators::contentModifiedSql('obj', 'tr'), 'GREATEST(obj.modified, tr.modified_subnode,') === 0, true);
+$sitemap = file_get_contents(__DIR__ . '/../classes/openpasitemapbuilder.php');
+$assert('sitemap usa la stessa regola (contenuti, pagine, menu)', substr_count($sitemap, 'OpenPAHttpCacheValidators::contentModifiedSql()'), 3);
+
 // impostazioni: listener registrati, acceso di default
 $site = file_get_contents(__DIR__ . '/../settings/site.ini.append.php');
 $assert('listener content/view', strpos($site, 'Listeners[]=content/view@OpenPAHttpCacheValidators::onContentView') !== false, true);

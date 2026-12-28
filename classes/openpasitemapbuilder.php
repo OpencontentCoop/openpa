@@ -348,7 +348,7 @@ class OpenPASitemapBuilder
             $rows = $this->db->arrayQuery(
                 "SELECT page, MIN(node_id) AS first_node, COUNT(*) AS total, MAX(modified) AS lastmod
                  FROM (
-                     SELECT t.node_id, o.modified,
+                     SELECT t.node_id, " . OpenPAHttpCacheValidators::contentModifiedSql() . " AS modified,
                             (ROW_NUMBER() OVER (ORDER BY t.node_id) - 1) / $pageSize AS page
                      {$query}
                  ) numbered
@@ -394,7 +394,7 @@ class OpenPASitemapBuilder
             $limit = self::getPageSize();
             $start = microtime(true);
             $rows = $this->db->arrayQuery(
-                "SELECT t.node_id, t.path_string, o.modified {$query} AND $range ORDER BY t.node_id LIMIT $limit"
+                "SELECT t.node_id, t.path_string, " . OpenPAHttpCacheValidators::contentModifiedSql() . " AS modified {$query} AND $range ORDER BY t.node_id LIMIT $limit"
             );
             $this->logQuery('content:' . $section . ':' . $page, $start, count($rows));
             $contentItems = $this->resolveContentPaths($rows);
@@ -632,17 +632,23 @@ class OpenPASitemapBuilder
 
     /**
      * @param int[] $nodeIds
-     * @return array<int, int> node_id => modified_subnode
+     * Data delle voci di menu, con la stessa regola delle pagine (OpenPAHttpCacheValidators::contentModifiedSql).
+     * @return array<int, int> node_id => data di modifica del contenuto mostrato
      */
     private function fetchModifiedSubnode(array $nodeIds)
     {
         if (empty($nodeIds)) {
             return [];
         }
-        $in = $this->db->generateSQLINStatement($nodeIds, 'node_id', false, false, 'int');
+        $in = $this->db->generateSQLINStatement($nodeIds, 't.node_id', false, false, 'int');
         $result = [];
-        foreach ($this->db->arrayQuery("SELECT node_id, modified_subnode FROM ezcontentobject_tree WHERE $in") as $row) {
-            $result[(int)$row['node_id']] = (int)$row['modified_subnode'];
+        $rows = $this->db->arrayQuery(
+            'SELECT t.node_id, ' . OpenPAHttpCacheValidators::contentModifiedSql() . ' AS modified'
+            . ' FROM ezcontentobject_tree t INNER JOIN ezcontentobject o ON o.id = t.contentobject_id'
+            . " WHERE $in"
+        );
+        foreach ($rows as $row) {
+            $result[(int)$row['node_id']] = (int)$row['modified'];
         }
         return $result;
     }
