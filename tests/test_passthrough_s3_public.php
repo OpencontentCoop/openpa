@@ -6,7 +6,8 @@
  *   1. Echoes full content (no truncation)
  *   2. Sets Content-Length header (compatibilità nginx 1.22+)
  *   3. NON invia Range quando startOffset=false o 0
- *   4. Invia Range=bytes=N-M quando offset è specificato
+ *   4. Invia Range=bytes=N-M quando offset è specificato (M = N + lunghezza - 1)
+ *   5. Legge il corpo a pezzi quando S3 lo restituisce come flusso
  *
  * Run: php extension/openpa/tests/test_passthrough_s3_public.php
  * (dalla root di html/ dove eZ Publish è bootstrappato)
@@ -38,6 +39,7 @@ if (file_exists($vendorAutoload)) {
     require_once $vendorAutoload;
 }
 
+require_once $extensionRoot . '/classes/openpahttpdownload.php';
 require_once $extensionRoot . '/classes/clustering/dfs/aws_trait.php';
 require_once $extensionRoot . '/classes/clustering/dfs/aws_s3.php';
 require_once $extensionRoot . '/classes/clustering/dfs/aws_s3_public.php';
@@ -62,13 +64,26 @@ class FakeBody {
     public function __toString() { return $this->data; }
 }
 
+class FakeStream {
+    private $data; private $pos = 0; public $reads = 0;
+    public function __construct($data) { $this->data = $data; }
+    public function eof() { return $this->pos >= strlen($this->data); }
+    public function read($n) { $this->reads++; $chunk = (string)substr($this->data, $this->pos, $n); $this->pos += strlen($chunk); return $chunk; }
+    public function __toString() { return $this->data; }
+}
+
 class SpyS3 {
     public $lastParams = null;
+    public $stream = false;
+    public $lastBody = null;
     private $content;
     public function __construct($content) { $this->content = $content; }
     public function getObject(array $params) {
         $this->lastParams = $params;
-        return ['Body' => new FakeBody($this->content)];
+        $this->lastBody = $this->stream ? new FakeStream($this->content) : new FakeBody($this->content);
+        $result = ['Body' => $this->lastBody];
+        if ($this->stream) { $result['ContentLength'] = strlen($this->content); }
+        return $result;
     }
 }
 
@@ -113,8 +128,15 @@ assert_false(isset($handler->spy->lastParams['Range']),
 ob_start();
 $handler->passthrough('var/cache/public/stylesheets/test.css', 100, 500);
 ob_get_clean();
-assert_eq($handler->spy->lastParams['Range'] ?? null, 'bytes=100-500',
-    'passthrough invia Range=bytes=100-500 quando startOffset=100, length=500');
+assert_eq($handler->spy->lastParams['Range'] ?? null, 'bytes=100-599',
+    'passthrough invia Range=bytes=100-599 quando startOffset=100, length=500 (lunghezza, non fine)');
+
+// Test 4b — ripresa senza lunghezza: dalla posizione alla fine
+ob_start();
+$handler->passthrough('var/cache/public/stylesheets/test.css', 1000, false);
+ob_get_clean();
+assert_eq($handler->spy->lastParams['Range'] ?? null, 'bytes=1000-',
+    'passthrough invia Range=bytes=1000- quando startOffset=1000 senza lunghezza');
 
 // Test 5 — nessun Range quando startOffset=0
 ob_start();
@@ -129,6 +151,17 @@ $handler->passthrough('var/cache/public/stylesheets/test.css', false);
 ob_get_clean();
 assert_false(isset($handler->spy->lastParams['Range']),
     'passthrough NON invia Range quando startOffset=false (chiamata dal gateway openpa)');
+
+// Test 7 — corpo come flusso: letto a pezzi, contenuto completo
+$big = str_repeat('y', 3 * 1048576 + 17);
+$streamHandler = new TestableS3Public($big);
+$streamHandler->spy->stream = true;
+ob_start();
+$streamHandler->passthrough('var/comune/storage/original/application/big.pdf');
+$streamed = ob_get_clean();
+assert_eq(strlen($streamed), strlen($big), 'flusso: contenuto completo');
+assert_true($streamHandler->spy->lastBody->reads >= 4, 'flusso: letto a pezzi da 1 MB', 'letture: ' . $streamHandler->spy->lastBody->reads);
+assert_eq($streamHandler->spy->lastParams['@http']['stream'] ?? null, true, 'flusso: richiesto a S3 come stream');
 
 // ── Flush output ──────────────────────────────────────────────────────────────
 

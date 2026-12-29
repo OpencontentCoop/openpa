@@ -119,12 +119,12 @@ class OpenPADFSFileHandlerDFSAWSS3Public extends OpenPADFSFileHandlerDFSAWSS3Abs
     }
 
     /**
-     * Sends the contents of $filePath to default output
-     * Does NOT support $startOffset and $length yet
+     * Sends the contents of $filePath to default output, a pezzi: il file non
+     * viene caricato tutto in memoria.
      *
      * @param string $filePath File path
-     * @param int $startOffset Starting offset
-     * @param bool|int $length Length to transmit, false means everything
+     * @param int|false $startOffset Starting offset
+     * @param int|false $length Length to transmit (non la posizione finale), false means everything
      */
     public function passthrough($filePath, $startOffset = 0, $length = false)
     {
@@ -132,15 +132,35 @@ class OpenPADFSFileHandlerDFSAWSS3Public extends OpenPADFSFileHandlerDFSAWSS3Abs
             $params = array(
                 'Bucket' => $this->bucket,
                 'Key' => $filePath,
+                '@http' => array('stream' => true),
             );
-            if ($startOffset !== false && $startOffset !== 0 || $length !== false) {
-                $end = $length !== false ? $length : '';
-                $params['Range'] = "bytes={$startOffset}-{$end}";
+            $range = OpenPAHttpDownload::s3Range($startOffset, $length);
+            if ($range !== null) {
+                $params['Range'] = $range;
             }
             $object = $this->s3client->getObject($params);
-            $content = (string)$object['Body'];
-            header('Content-Length: ' . strlen($content));
-            echo $content;
+            $body = $object['Body'];
+            $streamable = is_object($body) && method_exists($body, 'eof') && method_exists($body, 'read');
+            if (!headers_sent()) {
+                if (isset($object['ContentLength'])) {
+                    header('Content-Length: ' . (int)$object['ContentLength']);
+                } elseif (!$streamable) {
+                    $body = (string)$body;
+                    header('Content-Length: ' . strlen($body));
+                }
+            }
+            if ($streamable) {
+                while (!$body->eof()) {
+                    $chunk = $body->read(1048576);
+                    if ($chunk === '' || $chunk === false) {
+                        break;
+                    }
+                    echo $chunk;
+                    flush();
+                }
+            } else {
+                echo (string)$body;
+            }
         } catch (Throwable $e) {
             eZDebug::writeError($e->getMessage(), __METHOD__);
         }
