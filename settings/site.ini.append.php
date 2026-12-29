@@ -7,6 +7,10 @@ Listeners[]=cluster/loadMetadata@OpenPADFSFileHandlerDFSDispatcher::loadMetadata
 # ETag e Last-Modified veri sulle pagine (openpa.ini [HttpCacheValidators])
 Listeners[]=content/view@OpenPAHttpCacheValidators::onContentView
 Listeners[]=response/output@OpenPAHttpCacheValidators::onResponseOutput
+# Scadenza breve di home e pagine di sezione (openpa.ini [FrontpageCacheTtl])
+Listeners[]=content/view@OpenPAFrontpageCacheTtl::onContentView
+Listeners[]=content/pre_rendering@OpenPAFrontpageCacheTtl::onContentPreRendering
+Listeners[]=response/output@OpenPAFrontpageCacheTtl::onResponseOutput
 
 
 [Cache]
