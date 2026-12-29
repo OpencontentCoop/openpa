@@ -9,11 +9,11 @@ Scripts[]=change_section.php
 Scripts[]=rssimport.php
 
 [CronjobPart-frequent]
-Scripts[]=clear_frontpages_cache.php
 Scripts[]=ezflowupdate.php
 Scripts[]=index_pending.php
 Scripts[]=update_class_pending.php
 
+# Solo a mano: home e pagine di sezione scadono da sole (openpa.ini [FrontpageCacheTtl])
 [CronjobPart-clearfrontpages]
 Scripts[]=clear_frontpages_cache.php
 
